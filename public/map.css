@@ -9,3 +9,11 @@
 .row{display:flex;gap:4px;margin:2px 0;align-items:center;height:36px}
 .row-name{width:22px;font-weight:700}
 .seat{flex:0 0 32px;height:32px;padding:0;margin:0;border:0;border-radius:6px;background:#3d6df2;color:#fff;font-size:12px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;position:sticky;top:0;z-index:2}
+.tab{flex:1 0 auto;min-width:90px;padding:8px;margin:0;border:2px solid #777;border-radius:10px;background:#fff;color:#111;font:inherit}
+.tab.active{background:#111;color:#fff;border-color:#3d6df2}.tab-name{font-weight:700}.tab-note{font-size:12px}
+@media(max-width:700px){
+.seat{flex-basis:var(--seat,32px);height:var(--seat,32px)}
+.row{height:auto;gap:4px;margin:4px 0;justify-content:center}.section-block,.section-block.left,.section-block.right{align-items:center}
+.row-name{width:18px;flex:none}.stage{padding:4px;font-size:12px;margin-bottom:6px}
+}

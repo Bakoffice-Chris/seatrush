@@ -1,5 +1,10 @@
-<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SeatRush</title>
-<link rel="stylesheet" href="/map.css"><style>[hidden]{display:none!important}body{font:15px system-ui;margin:0;padding:14px 14px 45vh;background:#12141c;color:#eef0f6}.seat.mine{background:#16b877;outline:2px solid #fff}.seat.held{background:#b7791f}.seat.sold{background:#3a3d49;color:#777}#cart{position:fixed;left:0;right:0;bottom:0;max-height:40vh;overflow:auto;background:#fff;color:#181a22;padding:14px}#buy{width:100%;padding:12px;font-weight:700}#time{font-size:26px;font-weight:700}</style>
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>SeatRush</title>
+<link rel="stylesheet" href="/map.css"><style>[hidden]{display:none!important}body{font:15px system-ui;margin:0;padding:14px 14px 45vh;background:#12141c;color:#eef0f6}.seat.mine{background:#16b877;outline:2px solid #fff}.seat.held{background:#b7791f}.seat.sold{background:#3a3d49;color:#777}#cart{position:fixed;left:0;right:0;bottom:0;max-height:40vh;overflow:auto;background:#fff;color:#181a22;padding:14px}#buy{width:100%;padding:12px;font-weight:700}#time{font-size:26px;font-weight:700}#items{overflow-wrap:anywhere}
+@media(max-width:700px){
+body{padding:10px 10px 220px}#hero{max-height:170px;width:auto!important;max-width:100%!important}h1{font-size:20px;margin:8px 0;text-align:center}p{margin:6px 0;font-size:13px}
+#cart{padding:8px 12px calc(8px + env(safe-area-inset-bottom));max-height:none}#msg{font-size:13px}#time{font-size:20px}#items{max-height:3em;overflow:auto;font-size:13px;margin:2px 0 6px}#buy{min-height:44px}
+}
+</style>
 <img id="hero" alt="" hidden style="display:block;width:100%;max-width:520px;margin:0 auto;border-radius:12px"><h1 id="event"></h1><p><label>Show date <select id="show" style="font:inherit;padding:8px"></select></label></p><p>Blue: available. Green: yours. Orange: held. Grey: sold.</p><div id="map"></div>
 <div id="cart"><div id="msg" aria-live="polite">Tap a seat to hold it for 3 minutes.</div><div id="time"></div><div id="items"></div><button id="buy" disabled>Checkout</button></div>
 <script src="/map.js"></script>
@@ -20,7 +25,7 @@ function render(s){
     b.setAttribute('aria-label',`${x.section} row ${x.row} seat ${x.num}, ${money(x.price)}, ${x.status}`);
     b.onclick=()=>act(x.status==='mine'?'remove':'add',x.id);return b});
   const mine=s.cart;
-  $('items').textContent=mine.map(x=>`${x.label} ${money(x.price)}`).join(' | ')+(mine.length?` | Total ${money(mine.reduce((t,x)=>t+x.price,0))}`:'');
+  $('items').textContent=mine.map(x=>`${x.label.slice(x.label.lastIndexOf(': ')+2)} ${money(x.price)}`).join(' | ')+(mine.length?` | Total ${money(mine.reduce((t,x)=>t+x.price,0))}`:'');
   $('time').textContent=s.secondsLeft?Math.floor(s.secondsLeft/60)+':'+String(s.secondsLeft%60).padStart(2,'0'):'';
   $('buy').disabled=!mine.length||!s.payments;$('buy').textContent=s.payments?'Checkout':'Sales not open yet';
   if(s.confirmed)$('msg').textContent='Payment received. Your seats are confirmed.';
