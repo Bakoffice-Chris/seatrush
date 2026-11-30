@@ -54,7 +54,9 @@ async function load(){
   for(const s of state.sections){const e=li('sections',`${s.section}: ${s.available} available, ${s.held} held, ${s.sold} sold, ${money(s.low)} to ${money(s.high)} `);
     const b=document.createElement('button');b.className='del';b.textContent='Delete unsold';
     b.onclick=()=>{if(confirm('Delete available seats in '+s.section+'?'))act(()=>api('delete-section',{showId,section:s.section}))};e.append(b)}
-  for(const o of state.orders)li('orders',`${o.status.toUpperCase()} ${money(o.total)} ${o.email} ${o.seats} (${o.session_id})`);
+  for(const o of state.orders){const item=li('orders',`${o.status.toUpperCase()} ${money(o.total)} ${o.email} ${o.seats} (${o.session_id}) `);
+    if(!o.token)continue;
+    const a=document.createElement('a');a.href='/tickets/'+o.token;a.target='_blank';a.textContent='Tickets';item.append(a);}
 }
 async function act(fn){try{const r=await fn();$('msg').textContent=r.added!==undefined?`Added ${r.added}, skipped ${r.skipped} duplicates`:'Saved';await load()}catch(e){$('msg').textContent=e.message}}
 $('toggle').onclick=()=>{if(!state.enabled&&state.keyMode==='live'&&!confirm('This enables REAL charges. Continue?'))return;act(()=>api('payments',{enabled:!state.enabled}))};

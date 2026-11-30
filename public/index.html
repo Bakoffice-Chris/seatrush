@@ -5,7 +5,7 @@ body{padding:10px 10px 220px}#hero{max-height:170px;width:auto!important;max-wid
 #cart{padding:8px 12px calc(8px + env(safe-area-inset-bottom));max-height:none}#msg{font-size:13px}#time{font-size:20px}#items{max-height:3em;overflow:auto;font-size:13px;margin:2px 0 6px}#buy{min-height:44px}
 }
 </style>
-<img id="hero" alt="" hidden style="display:block;width:100%;max-width:520px;margin:0 auto;border-radius:12px"><h1 id="event"></h1><p><label>Show date <select id="show" style="font:inherit;padding:8px"></select></label></p><p>Blue: available. Green: yours. Orange: held. Grey: sold.</p><div id="map"></div>
+<img id="hero" alt="" hidden style="display:block;width:100%;max-width:520px;margin:0 auto;border-radius:12px"><h1 id="event"></h1><a id="tickets" hidden style="display:block;text-align:center;padding:14px;margin:10px 0;border-radius:10px;background:#16b877;color:#fff;font-weight:700;text-decoration:none">View and download your tickets</a><p><label>Show date <select id="show" style="font:inherit;padding:8px"></select></label></p><p>Blue: available. Green: yours. Orange: held. Grey: sold.</p><div id="map"></div>
 <div id="cart"><div id="msg" aria-live="polite">Tap a seat to hold it for 3 minutes.</div><div id="time"></div><div id="items"></div><button id="buy" disabled>Checkout</button></div>
 <script src="/map.js"></script>
 <script>
@@ -28,6 +28,8 @@ function render(s){
   $('items').textContent=mine.map(x=>`${x.label.slice(x.label.lastIndexOf(': ')+2)} ${money(x.price)}`).join(' | ')+(mine.length?` | Total ${money(mine.reduce((t,x)=>t+x.price,0))}`:'');
   $('time').textContent=s.secondsLeft?Math.floor(s.secondsLeft/60)+':'+String(s.secondsLeft%60).padStart(2,'0'):'';
   $('buy').disabled=!mine.length||!s.payments;$('buy').textContent=s.payments?'Checkout':'Sales not open yet';
+  let saved=s.ticketUrl;try{if(saved)localStorage.setItem('tickets',saved);else saved=localStorage.getItem('tickets')}catch(e){}
+  if(saved){$('tickets').href=saved;$('tickets').hidden=false}
   if(s.confirmed)$('msg').textContent='Payment received. Your seats are confirmed.';
 }
 const refresh=()=>api('/api/state?show='+showId+(paid?'&paid='+encodeURIComponent(paid):'')).then(render).catch(e=>$('msg').textContent=e.message);

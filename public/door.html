@@ -39,7 +39,7 @@ async function sell(method){
   try{
     const r=await api('door-sale',{showId:+$('show').value,seatIds:[...picked],method,name:$('name').value});
     last=r.orderId;$('tickets').textContent='';
-    for(const t of r.tickets){const c=el('div','','ticket');c.append(el('h2',r.event),el('div',r.show),el('div',`Section ${t.section}  |  Row ${t.row}  |  Seat ${t.num}`,'big'),el('div','Ticket '+t.code),el('div',t.buyer));if(r.image){const a=el('img','','art');a.src=r.image;a.alt='';c.append(a)}$('tickets').append(c)}
+    for(const t of r.tickets){const c=el('div','','ticket');c.append(el('h2',r.event),el('div',r.show),el('div',`Section ${t.section}  |  Row ${t.row}  |  Seat ${t.num}`,'big'),el('div','Ticket '+t.code),el('div',t.buyer?`Name: ${t.buyer}`:''));if(r.image){const a=el('img','','art');a.src=r.image;a.alt='';c.append(a)}$('tickets').append(c)}
     picked.clear();$('name').value='';$('print').disabled=false;$('msg').textContent=`Sold ${r.tickets.length}, ${money(r.total)}. Print the tickets now.`;
   }catch(e){fail(e)}
   busy=false;load().catch(fail);

@@ -11,7 +11,7 @@ const { server, sweep } = createApp({
   webhookSecret: STRIPE_WEBHOOK_SECRET,
   adminPassword: ADMIN_PASSWORD,
   baseUrl: publicUrl.replace(/\/$/, ''),
-  dbFile: dbFile,
+  dbFile,
 });
 setInterval(sweep, 1000);
 server.listen(PORT, () => console.log(`Buyers: http://localhost:${PORT}   Admin: http://localhost:${PORT}/admin`));

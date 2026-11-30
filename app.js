@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+const { ticketPdf, ticketPage } = require('./tickets');
 
 const HOLD_MS = 180000, MAX_SEATS = 8;
 class Oops extends Error { constructor(msg, code = 400) { super(msg); this.code = code; } }
@@ -16,10 +17,13 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
     CREATE TABLE IF NOT EXISTS holds(id TEXT PRIMARY KEY, expires INTEGER, session_id TEXT, url TEXT, state TEXT DEFAULT 'open');
     CREATE TABLE IF NOT EXISTS orders(session_id TEXT PRIMARY KEY, email TEXT, total INTEGER, seats TEXT, status TEXT, created INTEGER);
     CREATE TABLE IF NOT EXISTS images(show_id INTEGER PRIMARY KEY, type TEXT, data BLOB, version TEXT);
+    CREATE TABLE IF NOT EXISTS links(token TEXT PRIMARY KEY, order_id TEXT UNIQUE, emailed INTEGER);
     CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);`);
   if (!db.prepare('PRAGMA table_info(seats)').all().some(c => c.name === 'show_id'))
     throw new Error('This database is from the single-date version. Move it aside or set DB_FILE to a new file.');
   if (!db.prepare('PRAGMA table_info(seats)').all().some(c => c.name === 'order_id')) db.exec('ALTER TABLE seats ADD COLUMN order_id TEXT');
+  if (!db.prepare('PRAGMA table_info(seats)').all().some(c => c.name === 'buyer')) db.exec(`ALTER TABLE seats ADD COLUMN buyer TEXT;
+    UPDATE seats SET buyer=email, email='' WHERE order_id LIKE 'door_%';`); // door sales used to keep the name in email
   const all = (q, ...a) => db.prepare(q).all(...a);
   const get = (q, ...a) => db.prepare(q).get(...a);
   const run = (q, ...a) => db.prepare(q).run(...a);
@@ -27,6 +31,12 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
   const put = (k, v) => run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, v);
   const paymentsOn = () => !!stripe && !!webhookSecret && setting('payments') === 'on';
   const label = s => `${s.section} ${s.row}-${s.num}`;
+  // e.g. C-A-3-0115-1900 = Center, row A, seat 3, January 15 at 19:00. Other sections keep their full name.
+  const ticketId = s => {
+    const starts = get('SELECT starts FROM shows WHERE id=?', s.show_id).starts, name = s.section.trim();
+    const section = /^(left|center|right)$/i.test(name) ? name[0] : name.replace(/\s+/g, '');
+    return `${section}-${s.row}-${s.num}-${starts.slice(5, 7)}${starts.slice(8, 10)}-${starts.slice(11, 13)}${starts.slice(14, 16)}`.toUpperCase();
+  };
   const showName = id => { const s = get('SELECT starts FROM shows WHERE id=?', id)?.starts; return s ? new Date(s + 'Z').toLocaleString('en-US',
     { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
 
@@ -45,15 +55,28 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
     const hold = get("SELECT * FROM holds WHERE session_id=? AND state='open'", session.id);
     const seats = hold ? all('SELECT * FROM seats WHERE hold_id=?', hold.id) : [];
     if (hold) {
-      for (const x of seats) run("UPDATE seats SET status='sold', email=?, code=? WHERE id=?",
-        session.customer_details?.email || '', crypto.randomBytes(6).toString('hex').toUpperCase(), x.id);
+      const buyer = String(session.collected_information?.individual_name || session.customer_details?.individual_name
+        || session.customer_details?.name || '').trim().slice(0, 80);
+      for (const x of seats) run("UPDATE seats SET status='sold', buyer=?, email=?, code=?, order_id=? WHERE id=?",
+        buyer, session.customer_details?.email || '', crypto.randomBytes(6).toString('hex').toUpperCase(), session.id, x.id);
       run("UPDATE holds SET state='paid' WHERE id=?", hold.id);
     }
     // 'review' = money received but no matching hold. Refund or reseat by hand.
     run('INSERT INTO orders VALUES(?,?,?,?,?,?)', session.id, session.customer_details?.email || '',
       session.amount_total || 0, seats.map(x => `${showName(x.show_id)}: ${label(x)}`).join(', '), seats.length ? 'paid' : 'review', now());
+    if (!hold || !seats.length) return;
+    const token = crypto.randomBytes(16).toString('hex');
+    run('INSERT INTO links(token,order_id) VALUES(?,?)', token, session.id);
   }
 
+  function ticketsFor(token) {
+    const link = get('SELECT * FROM links WHERE token=?', token);
+    if (!link) return null;
+    const tickets = all('SELECT * FROM seats WHERE order_id=? ORDER BY section,length(row),row,num', link.order_id).map(s => ({
+      show: showName(s.show_id), section: s.section, row: s.row, num: s.num, buyer: s.buyer, email: s.email, code: ticketId(s),
+      imageUrl: imageUrl(s.show_id), image: get('SELECT data FROM images WHERE show_id=?', s.show_id)?.data }));
+    return tickets.length ? { event: setting('event', 'Event'), tickets: tickets.map(t => ({ ...t, image: t.image && Buffer.from(t.image) })) } : null;
+  }
   // Makes sure a cart's Stripe session can no longer be paid. Throws if that cannot be confirmed.
   async function closeSession(hold) {
     if (!hold.session_id) return;
@@ -109,6 +132,7 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         const s = await stripe.checkout.sessions.create({
           mode: 'payment',
           allowed_payment_method_types: ['card'],
+          name_collection: { individual: { enabled: true } }, // required "name" field, printed on tickets
           line_items: seats.map(x => ({ quantity: 1, price_data: { currency: 'usd', unit_amount: x.price,
             product_data: { name: `${setting('event', 'Event')}, ${showName(x.show_id)}: ${label(x)}` } } })),
           metadata: { cart: cartId },
@@ -152,8 +176,8 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
     db.exec('BEGIN');
     const tickets = seats.map(s => {
       const code = crypto.randomBytes(6).toString('hex').toUpperCase();
-      run("UPDATE seats SET status='sold', code=?, email=?, order_id=?, hold_id=NULL WHERE id=?", code, buyer, orderId, s.id);
-      return { section: s.section, row: s.row, num: s.num, code, buyer };
+      run("UPDATE seats SET status='sold', code=?, buyer=?, email='', order_id=?, hold_id=NULL WHERE id=?", code, buyer, orderId, s.id);
+      return { section: s.section, row: s.row, num: s.num, code: ticketId(s), buyer };
     });
     run('INSERT INTO orders VALUES(?,?,?,?,?,?)', orderId, buyer, total, seats.map(x => `${showName(showId)}: ${label(x)}`).join(', '), method, now());
     db.exec('COMMIT');
@@ -163,7 +187,7 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
     const order = get("SELECT * FROM orders WHERE session_id=? AND status IN ('cash','card','comp')", String(orderId));
     if (!order || !order.session_id.startsWith('door_')) throw new Oops('Only door sales can be voided here');
     db.exec('BEGIN');
-    run("UPDATE seats SET status='available', code=NULL, email=NULL, order_id=NULL WHERE order_id=?", order.session_id);
+    run("UPDATE seats SET status='available', code=NULL, buyer=NULL, email=NULL, order_id=NULL WHERE order_id=?", order.session_id);
     run("UPDATE orders SET status='void' WHERE session_id=?", order.session_id);
     db.exec('COMMIT');
   }
@@ -214,6 +238,15 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         return send(200, { ok: true });
       }
 
+      const mine = method === 'GET' && /^\/tickets\/([a-f0-9]{32})(\.pdf)?$/.exec(p);
+      if (mine) {
+        const order = ticketsFor(mine[1]);
+        if (!order) throw new Oops('Tickets not found', 404);
+        const privacy = { 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer' };
+        if (!mine[2]) return send(200, ticketPage(order, mine[1]), 'text/html; charset=utf-8', privacy);
+        return send(200, await ticketPdf(order), 'application/pdf', { ...privacy, 'content-disposition': 'attachment; filename="tickets.pdf"' });
+      }
+
       const isAdminPath = p === '/admin' || p.startsWith('/admin/') || p.startsWith('/api/admin');
       if (isAdminPath && !isAdmin(req)) return send(401, { error: 'Sign in required' }, 'application/json', { 'www-authenticate': 'Basic realm="SeatRush admin"' });
       // Requiring JSON blocks cross-site form posts.
@@ -247,11 +280,13 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         if (method === 'POST') result = await cartAction(cartId, p.split('/').pop(), Number(input.seatId));
         await sweep();
         const paid = url.searchParams.get('paid');
-        let confirmed = false;
+        let confirmed = false, ticketUrl = null;
         if (paid && stripe) {
           const h = get('SELECT * FROM holds WHERE id=? AND session_id=?', cartId, paid);
           if (h) { if (h.state === 'open') fulfil(await stripe.checkout.sessions.retrieve(paid));
-            confirmed = !!get("SELECT 1 FROM orders WHERE session_id=? AND status='paid'", paid); }
+            confirmed = !!get("SELECT 1 FROM orders WHERE session_id=? AND status='paid'", paid);
+            const token = get('SELECT token FROM links WHERE order_id=?', paid)?.token;
+            if (token) ticketUrl = `/tickets/${token}`; }
         }
         const hold = openHold(cartId);
         const onSale = shows('WHERE active=1');
@@ -263,7 +298,7 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         const seats = all('SELECT * FROM seats WHERE show_id=? ORDER BY section,length(row),row,num', showId ?? 0).map(s => ({
           id: s.id, section: s.section, row: s.row, num: s.num, price: s.price,
           status: s.status === 'held' && s.hold_id === cartId ? 'mine' : s.status }));
-        return send(200, { ...result, event: setting('event', 'Untitled event'), shows: onSale, showId, image: imageUrl(showId), cart, payments: paymentsOn(), confirmed,
+        return send(200, { ...result, event: setting('event', 'Untitled event'), shows: onSale, showId, image: imageUrl(showId), cart, payments: paymentsOn(), confirmed, ticketUrl,
           secondsLeft: hold ? Math.max(0, Math.ceil((hold.expires - now()) / 1000)) : 0, seats }, 'application/json', extra);
       }
 
@@ -276,7 +311,7 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
           webhook: !!webhookSecret,
           sections: all(`SELECT section, COUNT(*) total, SUM(status='available') available, SUM(status='held') held, SUM(status='sold') sold,
             MIN(price) low, MAX(price) high FROM seats WHERE show_id=? GROUP BY section`, showId),
-          orders: all('SELECT * FROM orders ORDER BY created DESC LIMIT 100'),
+          orders: all('SELECT o.*, l.token, l.emailed FROM orders o LEFT JOIN links l ON l.order_id=o.session_id ORDER BY o.created DESC LIMIT 100'),
         });
       }
       if (p === '/api/admin/door' && method === 'GET') {
@@ -285,16 +320,17 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         return send(200, {
           seats: all('SELECT id,section,row,num,price,status FROM seats WHERE show_id=? ORDER BY section,length(row),row,num', showId),
           totals: all(`SELECT o.status method, COUNT(*) tickets, SUM(CASE WHEN o.status='comp' THEN 0 ELSE s.price END) total
-            FROM seats s JOIN orders o ON o.session_id=s.order_id WHERE s.show_id=? GROUP BY o.status`, showId),
+            FROM seats s JOIN orders o ON o.session_id=s.order_id WHERE s.show_id=? AND s.order_id LIKE 'door_%' GROUP BY o.status`, showId),
           recent: all(`SELECT session_id id, total, seats, status FROM orders WHERE session_id IN
-            (SELECT order_id FROM seats WHERE show_id=?) ORDER BY created DESC LIMIT 20`, showId) });
+            (SELECT order_id FROM seats WHERE show_id=? AND order_id LIKE 'door_%') ORDER BY created DESC LIMIT 20`, showId) });
       }
       if (method === 'POST' && p === '/api/admin/door-sale') return send(200, doorSale(needShow(input.showId), input.seatIds, input.method, input.name));
       if (method === 'POST' && p === '/api/admin/door-void') { voidSale(input.orderId); return send(200, { ok: true }); }
       if (p === '/api/admin/export' && method === 'GET') {
         const showId = needShow(url.searchParams.get('show'));
         return send(200, { event: setting('event', 'Untitled event'), show: showName(showId), image: imageUrl(showId),
-          seats: all('SELECT section,row,num,price,status,email,code FROM seats WHERE show_id=? ORDER BY section,length(row),row,num', showId) });
+          seats: all('SELECT * FROM seats WHERE show_id=? ORDER BY section,length(row),row,num', showId).map(s => ({ section: s.section, row: s.row,
+            num: s.num, price: s.price, status: s.status, buyer: s.buyer, email: s.email, code: s.status === 'sold' ? ticketId(s) : null })) });
       }
       if (method === 'POST' && p === '/api/admin/shows') {
         const starts = String(input.starts || '');
