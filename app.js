@@ -108,7 +108,7 @@ function createApp({ stripe, webhookSecret, adminPassword, baseUrl, dbFile = 'se
         if (!get('SELECT 1 FROM shows WHERE id=? AND active=1', seats[0].show_id)) throw new Oops('That show is no longer on sale', 409);
         const s = await stripe.checkout.sessions.create({
           mode: 'payment',
-          payment_method_types: ['card'],
+          allowed_payment_method_types: ['card'],
           line_items: seats.map(x => ({ quantity: 1, price_data: { currency: 'usd', unit_amount: x.price,
             product_data: { name: `${setting('event', 'Event')}, ${showName(x.show_id)}: ${label(x)}` } } })),
           metadata: { cart: cartId },
