@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SeatRush</title>
+<link rel="stylesheet" href="/map.css"><style>[hidden]{display:none!important}body{font:15px system-ui;margin:0;padding:14px 14px 45vh;background:#12141c;color:#eef0f6}.seat.mine{background:#16b877;outline:2px solid #fff}.seat.held{background:#b7791f}.seat.sold{background:#3a3d49;color:#777}#cart{position:fixed;left:0;right:0;bottom:0;max-height:40vh;overflow:auto;background:#fff;color:#181a22;padding:14px}#buy{width:100%;padding:12px;font-weight:700}#time{font-size:26px;font-weight:700}</style>
+<img id="hero" alt="" hidden style="display:block;width:100%;max-width:520px;margin:0 auto;border-radius:12px"><h1 id="event"></h1><p><label>Show date <select id="show" style="font:inherit;padding:8px"></select></label></p><p>Blue: available. Green: yours. Orange: held. Grey: sold.</p><div id="map"></div>
+<div id="cart"><div id="msg" aria-live="polite">Tap a seat to hold it for 3 minutes.</div><div id="time"></div><div id="items"></div><button id="buy" disabled>Checkout</button></div>
+<script src="/map.js"></script>
+<script>
+const $=id=>document.getElementById(id);const money=c=>'$'+(c/100).toFixed(2);
+const paid=new URLSearchParams(location.search).get('paid');
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+async function api(path,data){const r=await fetch(path,data&&{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+let showId=0;
+function render(s){
+  // Ignore a late reply for a date the buyer has since switched away from.
+  if(showId&&s.showId!==showId&&s.shows.some(w=>w.id===showId))return;
+  showId=s.showId||0;
+  const key=JSON.stringify([s.shows,showId]);if($('show').dataset.key!==key){$('show').dataset.key=key;$('show').replaceChildren(...s.shows.map(w=>new Option(w.name,w.id,false,w.id===showId)));}
+  $('event').textContent=s.event;
+  $('hero').hidden=!s.image;$('hero').alt=s.event;if(s.image&&$('hero').getAttribute('src')!==s.image)$('hero').src=s.image;drawMap($('map'),s.seats,x=>{
+    const b=el('button',x.num,'seat '+x.status);b.disabled=x.status==='held'||x.status==='sold';
+    b.setAttribute('aria-label',`${x.section} row ${x.row} seat ${x.num}, ${money(x.price)}, ${x.status}`);
+    b.onclick=()=>act(x.status==='mine'?'remove':'add',x.id);return b});
+  const mine=s.cart;
+  $('items').textContent=mine.map(x=>`${x.label} ${money(x.price)}`).join(' | ')+(mine.length?` | Total ${money(mine.reduce((t,x)=>t+x.price,0))}`:'');
+  $('time').textContent=s.secondsLeft?Math.floor(s.secondsLeft/60)+':'+String(s.secondsLeft%60).padStart(2,'0'):'';
+  $('buy').disabled=!mine.length||!s.payments;$('buy').textContent=s.payments?'Checkout':'Sales not open yet';
+  if(s.confirmed)$('msg').textContent='Payment received. Your seats are confirmed.';
+}
+const refresh=()=>api('/api/state?show='+showId+(paid?'&paid='+encodeURIComponent(paid):'')).then(render).catch(e=>$('msg').textContent=e.message);
+async function act(action,seatId){try{const s=await api('/api/cart/'+action,{seatId,showId});if(s.url){location.href=s.url;return}$('msg').textContent='Cart updated.';render(s)}catch(e){$('msg').textContent=e.message;refresh()}}
+$('buy').onclick=()=>act('checkout');
+$('show').onchange=()=>{showId=+$('show').value;refresh()};
+refresh();setInterval(refresh,1000);
+</script></html>

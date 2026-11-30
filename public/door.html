@@ -1,0 +1,52 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Box office</title>
+<link rel="stylesheet" href="/map.css"><style>body{font:15px system-ui;max-width:700px;margin:auto;padding:14px;color:#111;background:#fff}button,select,input{font:inherit;padding:10px;margin:3px 3px 3px 0}
+.seat.on{background:#16b877;outline:2px solid #000}.seat.held{background:#b7791f}.seat.sold{background:#bbb}
+#bar{position:sticky;bottom:0;background:#fff;border-top:2px solid #111;padding:8px 0}li{margin:8px 0}
+.ticket{border:2px dashed #555;padding:14px;margin:10px 0;height:2.2in;box-sizing:border-box;overflow:hidden;break-inside:avoid}.ticket h2{margin:0 0 6px;font-size:20px}.big{font-size:22px;font-weight:700;margin:10px 0}
+.ticket{position:relative}.art{position:absolute;right:10px;top:10px;height:1.9in;max-width:1.9in;object-fit:contain}.ticket>div,.ticket h2{margin-right:2in}
+@media print{.tools{display:none}body{padding:0;max-width:none}@page{margin:.5in}}</style>
+<div class="tools"><p><a href="/admin">Back to admin</a></p><h1>Box office</h1><select id="show" aria-label="Show date"></select>
+<p>Blue: unsold. Green: selected. Orange: held online. Grey: sold.</p><div id="map"></div>
+<div id="bar"><div id="total"></div><input id="name" placeholder="Buyer name (optional)"><br>
+<button data-m="cash">Sell: cash</button><button data-m="card">Sell: card</button><button data-m="comp">Comp (free)</button><button id="print" disabled>Print last sale</button><p id="msg" aria-live="polite"></p></div>
+<h2>Door totals</h2><div id="totals"></div><h2>Recent door sales</h2><ul id="recent"></ul></div>
+<div id="tickets"></div>
+<script src="/map.js"></script>
+<script>
+const $=id=>document.getElementById(id);const money=c=>'$'+(c/100).toFixed(2);
+let data,picked=new Set(),last,busy=false;
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+async function api(path,body){const r=await fetch('/api/admin/'+path,body&&{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const fail=e=>$('msg').textContent=e.message;
+function draw(){
+  for(const s of data.seats)if(s.status!=='available')picked.delete(s.id);
+  drawMap($('map'),data.seats,s=>{
+    const on=picked.has(s.id),b=el('button',s.num,'seat '+(on?'on':s.status));b.disabled=s.status!=='available';
+    b.setAttribute('aria-label',`${s.section} row ${s.row} seat ${s.num}, ${on?'selected':s.status}`);b.setAttribute('aria-pressed',on);
+    b.onclick=()=>{on?picked.delete(s.id):picked.add(s.id);draw()};return b});
+  const sel=data.seats.filter(s=>picked.has(s.id));
+  $('total').textContent=`${sel.length} seats selected. Collect ${money(sel.reduce((t,s)=>t+s.price,0))}`;
+  $('totals').textContent=data.totals.map(t=>`${t.method}: ${t.tickets} tickets, ${money(t.total)}`).join(' | ')||'None yet';
+  $('recent').textContent='';
+  for(const o of data.recent){const item=el('li',`${o.status} ${money(o.total)} ${o.seats} `),b=el('button','Void');
+    b.onclick=()=>{if(confirm('Void this sale? Destroy its printed tickets and refund any money.'))api('door-void',{orderId:o.id}).then(()=>{if(last===o.id){$('tickets').textContent='';$('print').disabled=true}return load()}).catch(fail)};item.append(b);$('recent').append(item)}
+}
+async function load(){const show=$('show').value,d=await api('door?show='+show);if(show!==$('show').value)return;data=d;draw()}
+async function sell(method){
+  if(busy||!picked.size)return;
+  if(method==='comp'&&!confirm('Give these seats away free?'))return;
+  busy=true;
+  try{
+    const r=await api('door-sale',{showId:+$('show').value,seatIds:[...picked],method,name:$('name').value});
+    last=r.orderId;$('tickets').textContent='';
+    for(const t of r.tickets){const c=el('div','','ticket');c.append(el('h2',r.event),el('div',r.show),el('div',`Section ${t.section}  |  Row ${t.row}  |  Seat ${t.num}`,'big'),el('div','Ticket '+t.code),el('div',t.buyer));if(r.image){const a=el('img','','art');a.src=r.image;a.alt='';c.append(a)}$('tickets').append(c)}
+    picked.clear();$('name').value='';$('print').disabled=false;$('msg').textContent=`Sold ${r.tickets.length}, ${money(r.total)}. Print the tickets now.`;
+  }catch(e){fail(e)}
+  busy=false;load().catch(fail);
+}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>sell(b.dataset.m));
+$('print').onclick=()=>print();
+$('show').onchange=()=>{picked.clear();$('tickets').textContent='';$('print').disabled=true;load().catch(fail)};
+api('state').then(s=>{const want=+new URLSearchParams(location.search).get('show');$('show').replaceChildren(...s.shows.map(w=>new Option(w.name,w.id,false,w.id===want)));if(!s.shows.length)throw Error('Add a show date first');return load()}).catch(fail);
+setInterval(()=>{if(data)load().catch(fail)},3000);
+</script></html>

@@ -1,0 +1,19 @@
+{
+  "name": "seatrush-app",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test.js",
+    "start": "node --env-file-if-exists=.env server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "stripe": "^23.2.0"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

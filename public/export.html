@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Export tickets</title>
+<style>body{font:15px system-ui;max-width:700px;margin:auto;padding:16px;color:#111;background:#fff}button,select{font:inherit;padding:10px;margin:4px 4px 4px 0}
+.ticket{border:2px dashed #555;padding:14px;margin:10px 0;height:2.2in;box-sizing:border-box;overflow:hidden;break-inside:avoid}.ticket h2{margin:0 0 6px;font-size:20px}.seat{font-size:22px;font-weight:700;margin:10px 0}.code{font:16px monospace}
+.ticket{position:relative}.art{position:absolute;right:10px;top:10px;height:1.9in;max-width:1.9in;object-fit:contain}.ticket>div,.ticket h2{margin-right:2in}
+@media print{.tools{display:none}body{padding:0;max-width:none}@page{margin:.5in}}</style>
+<div class="tools"><p><a href="/admin">Back to admin</a></p><h1>Export and print</h1><select id="show" aria-label="Show date"></select><br>
+<button id="csvSold">CSV: sold seats</button><button id="csvAll">CSV: all seats</button><button id="print">Print sold tickets</button><p id="msg" aria-live="polite"></p></div>
+<div id="tickets"></div>
+<script>
+const $=id=>document.getElementById(id);let data;
+async function api(path){const r=await fetch('/api/admin/'+path);const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+async function load(){
+  data=null;$('tickets').textContent='';
+  data=await api('export?show='+$('show').value);
+  const sold=data.seats.filter(s=>s.status==='sold');
+  $('msg').textContent=`${sold.length} sold of ${data.seats.length} seats. Export again after sales close.`;
+  for(const s of sold){const t=el('div','','ticket');
+    t.append(el('h2',data.event),el('div',data.show),el('div',`Section ${s.section}  |  Row ${s.row}  |  Seat ${s.num}`,'seat'),el('div',`Ticket ${s.code}`,'code'),el('div',s.email||''));if(data.image){const a=el('img','','art');a.src=data.image;a.alt='';t.append(a)}$('tickets').append(t)}
+}
+// Quote every cell and defuse values a spreadsheet would run as formulas.
+const cell=v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+function csv(soldOnly){
+  if(!data)return;
+  const rows=data.seats.filter(s=>!soldOnly||s.status==='sold').map(s=>[data.event,data.show,s.section,s.row,s.num,(s.price/100).toFixed(2),s.status,s.email,s.code]);
+  const text=[['event','show','section','row','seat','price','status','email','ticket_code'],...rows].map(r=>r.map(cell).join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download=`seats-${$('show').value}-${soldOnly?'sold':'all'}.csv`;a.click();
+}
+const fail=e=>$('msg').textContent=e.message;
+$('csvSold').onclick=()=>csv(true);$('csvAll').onclick=()=>csv(false);$('print').onclick=()=>load().then(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{})))).then(()=>print()).catch(fail);
+$('show').onchange=()=>load().catch(fail);
+api('state').then(s=>{const want=+new URLSearchParams(location.search).get('show');$('show').replaceChildren(...s.shows.map(w=>new Option(w.name,w.id,false,w.id===want)));if(s.shows.length)return load();fail(Error('Add a show date first'))}).catch(fail);
+</script></html>

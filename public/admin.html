@@ -1,0 +1,95 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SeatRush admin</title>
+<style>body{font:15px system-ui;max-width:640px;margin:auto;padding:16px;background:#f4f5f9;color:#181a22}section{background:#fff;border-radius:12px;padding:14px;margin:12px 0}input,textarea,select,button{font:inherit;padding:8px;margin:3px 0;width:100%;box-sizing:border-box;border:1px solid #ccd;border-radius:8px}button{background:#3d6df2;color:#fff;border:0}button.del{background:#c93636;width:auto}#msg{position:sticky;top:0;background:#181a22;color:#fff;padding:8px;border-radius:8px}li{margin:8px 0;overflow-wrap:anywhere}</style>
+<h1>SeatRush admin</h1><div id="msg" aria-live="polite">Ready</div>
+<section><h2>Payments</h2><p id="stripe"></p><button id="toggle">...</button></section>
+<section><h2>Event</h2><input id="name" aria-label="Event name"><button id="saveName">Save name</button></section>
+<section><h2>Show dates</h2><label>Working on<select id="show"></select></label>
+<p><a id="door">Box office (door sales)</a></p><p><a id="export">Export and print tickets</a></p>
+<button id="visible">Hide from sale</button><button id="delShow" class="del">Delete show</button>
+<h3>Add a date</h3><input type="datetime-local" id="starts" aria-label="Date and time">
+<label><input type="checkbox" id="copy" style="width:auto" checked> Copy seats and prices from the selected show</label><button id="addShow">Add show</button></section>
+<section><h2>Event picture</h2><p>For the show selected above.</p>
+<img id="preview" alt="Current event picture" style="max-width:100%;max-height:260px" hidden>
+<input type="file" id="picture" accept="image/*" aria-label="Choose picture">
+<label><input type="checkbox" id="everyShow" style="width:auto"> Use for every show date (replaces their pictures)</label>
+<button id="upload">Upload picture</button><button id="removePic" class="del">Remove picture</button></section>
+<section><h2>Left / Center / Right layout</h2><p>For the show selected above. The third box in each section is its first seat number. Leave a section blank to skip it.</p>
+<form id="venue"><fieldset><legend>Left</legend><input name="Left_rows" placeholder="Rows, e.g. A,B,C" aria-label="Left rows">
+<input name="Left_count" placeholder="Seats per row: 8, or 6,7,8" aria-label="Left seats per row">
+<input name="Left_first" type="number" min="1" value="1" aria-label="Left first seat number">
+<input name="Left_price" type="number" step="0.01" min="0.5" placeholder="Price in dollars" aria-label="Left price"></fieldset>
+<fieldset><legend>Center</legend><input name="Center_rows" placeholder="Rows, e.g. A,B,C" aria-label="Center rows">
+<input name="Center_count" placeholder="Seats per row: 8, or 6,7,8" aria-label="Center seats per row">
+<input name="Center_first" type="number" min="1" value="1" aria-label="Center first seat number">
+<input name="Center_price" type="number" step="0.01" min="0.5" placeholder="Price in dollars" aria-label="Center price"></fieldset>
+<fieldset><legend>Right</legend><input name="Right_rows" placeholder="Rows, e.g. A,B,C" aria-label="Right rows">
+<input name="Right_count" placeholder="Seats per row: 8, or 6,7,8" aria-label="Right seats per row">
+<input name="Right_first" type="number" min="1" value="1" aria-label="Right first seat number">
+<input name="Right_price" type="number" step="0.01" min="0.5" placeholder="Price in dollars" aria-label="Right price"></fieldset>
+<button>Load layout</button></form></section>
+<section><h2>Add a block of seats</h2><form id="block">
+<input name="section" placeholder="Section, e.g. Floor" required><input name="rows" placeholder="Rows, e.g. A,B,C" required>
+<input name="count" type="number" min="1" max="500" placeholder="Seats per row" required><input name="price" type="number" step="0.01" min="0.5" placeholder="Price in dollars" required>
+<button>Add seats</button></form></section>
+<section><h2>Import CSV</h2><p>Columns: section,row,seat,price (no commas inside values)</p><input type="file" id="file" accept=".csv"><textarea id="csv" rows="5" placeholder="Floor,A,1,125"></textarea><button id="import">Import</button></section>
+<section><h2>Inventory</h2><ul id="sections"></ul></section>
+<section><h2>Orders</h2><ul id="orders"></ul></section>
+<script>
+const $=id=>document.getElementById(id);let state,showId=0;
+const money=c=>'$'+(c/100).toFixed(2);
+async function api(path,data){const r=await fetch('/api/admin/'+path,data&&{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+function li(list,text){const e=document.createElement('li');e.textContent=text;$(list).append(e);return e}
+async function load(){
+  state=await api('state?show='+showId);showId=state.showId;
+  const key=JSON.stringify([state.shows,showId]);if($('show').dataset.key!==key){$('show').dataset.key=key;$('show').replaceChildren(...state.shows.map(w=>new Option(w.name+(w.active?'':' (hidden)'),w.id,false,w.id===showId)));}
+  const cur=state.shows.find(w=>w.id===showId);
+  $('visible').textContent=cur&&!cur.active?'Put on sale':'Hide from sale';$('visible').disabled=$('delShow').disabled=!cur;
+  $('preview').hidden=!state.image;if(state.image&&$('preview').getAttribute('src')!==state.image)$('preview').src=state.image;
+  $('door').href='/admin/door?show='+showId;
+  $('export').href='/admin/export?show='+showId;
+  $('stripe').textContent=`Stripe key: ${state.keyMode}. Webhook secret: ${state.webhook?'set':'missing'}. Checkout is ${state.enabled?'ON':'OFF'}.`;
+  $('toggle').textContent=state.enabled?'Turn payments off':'Turn payments on';
+  if(document.activeElement!==$('name'))$('name').value=state.event;
+  $('sections').textContent='';$('orders').textContent='';
+  for(const s of state.sections){const e=li('sections',`${s.section}: ${s.available} available, ${s.held} held, ${s.sold} sold, ${money(s.low)} to ${money(s.high)} `);
+    const b=document.createElement('button');b.className='del';b.textContent='Delete unsold';
+    b.onclick=()=>{if(confirm('Delete available seats in '+s.section+'?'))act(()=>api('delete-section',{showId,section:s.section}))};e.append(b)}
+  for(const o of state.orders)li('orders',`${o.status.toUpperCase()} ${money(o.total)} ${o.email} ${o.seats} (${o.session_id})`);
+}
+async function act(fn){try{const r=await fn();$('msg').textContent=r.added!==undefined?`Added ${r.added}, skipped ${r.skipped} duplicates`:'Saved';await load()}catch(e){$('msg').textContent=e.message}}
+$('toggle').onclick=()=>{if(!state.enabled&&state.keyMode==='live'&&!confirm('This enables REAL charges. Continue?'))return;act(()=>api('payments',{enabled:!state.enabled}))};
+$('saveName').onclick=()=>act(()=>api('event',{name:$('name').value}));
+$('block').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));
+  const seats=f.rows.split(',').map(r=>r.trim()).filter(Boolean).flatMap(row=>Array.from({length:+f.count},(_,i)=>({section:f.section,row,num:i+1,price:f.price})));
+  act(()=>api('seats',{showId,seats}))};
+$('venue').onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));act(async()=>{
+  const seats=[];
+  for(const section of ['Left','Center','Right']){
+    const rows=f[section+'_rows'].split(',').map(x=>x.trim()).filter(Boolean),counts=f[section+'_count'].split(',').map(x=>x.trim()).filter(Boolean).map(Number);
+    const first=Number(f[section+'_first']),price=f[section+'_price'];
+    if(!rows.length&&!counts.length&&!price)continue;
+    if(!rows.length||!price||!(counts.length===1||counts.length===rows.length)||!counts.every(n=>Number.isInteger(n)&&n>=1&&n<=200))
+      throw Error(section+': enter rows, a price, and either one seat count or one per row');
+    rows.forEach((row,i)=>{for(let n=0;n<(counts[i]??counts[0]);n++)seats.push({section,row,num:first+n,price})});
+  }
+  if(!seats.length)throw Error('Fill in at least one section');
+  return api('seats',{showId,seats})})};
+$('file').onchange=async e=>{$('csv').value=await e.target.files[0].text()};
+$('import').onclick=()=>{const seats=$('csv').value.split(/\r?\n/).filter(l=>l.trim()&&!/^section\s*,/i.test(l)).map(l=>{const [section,row,num,price]=l.split(',').map(x=>x.trim());return{section,row,num,price}});act(()=>api('seats',{showId,seats}))};
+$('show').onchange=()=>{showId=+$('show').value;load().catch(e=>$('msg').textContent=e.message)};
+$('addShow').onclick=()=>act(async()=>{const r=await api('shows',{starts:$('starts').value,copyFrom:$('copy').checked?showId:0});showId=r.showId;return r});
+// Shrink large photos in the browser so pages load quickly on phones.
+async function shrink(file){
+  const bmp=await createImageBitmap(file).catch(()=>{throw Error('That file is not a picture this browser can read')});
+  const k=Math.min(1,1200/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');
+  c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bmp,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',0.85).split(',')[1];
+}
+$('upload').onclick=()=>act(async()=>{const f=$('picture').files[0];if(!f)throw Error('Choose a picture first');
+  const r=await api('image',{showId,data:await shrink(f),everyShow:$('everyShow').checked});$('picture').value='';return r});
+$('removePic').onclick=()=>{if(confirm('Remove the picture from this show?'))act(()=>api('image',{showId,remove:true}))};
+$('visible').onclick=()=>act(()=>api('show-active',{showId,active:!state.shows.find(w=>w.id===showId).active}));
+$('delShow').onclick=()=>{if(confirm('Delete this show and its seats?'))act(async()=>{const r=await api('delete-show',{showId});showId=0;return r})};
+load().catch(e=>$('msg').textContent=e.message);setInterval(()=>load().catch(()=>{}),5000);
+</script></html>
